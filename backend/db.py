@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator, Optional
 
 from backend.config import settings
-from backend.security import hash_password
+from backend.security import hash_password, verify_password
 
 
 def utc_now_iso() -> str:
@@ -232,20 +232,35 @@ class Database:
     def seed_defaults(self) -> None:
         now = utc_now_iso()
         with self.connect() as conn:
-            # 1. Seed demo operator & citizen account
-            op_count = conn.execute("SELECT COUNT(*) FROM users WHERE role='operator'").fetchone()[0]
-            if op_count == 0:
+            # 1. Ensure demo operator account always exists AND matches configured password (idempotent)
+            op_email = settings.demo_operator_email.strip().lower()
+            op_password = settings.demo_operator_password
+            existing_op = conn.execute(
+                "SELECT id, password_hash, role FROM users WHERE LOWER(email) = ?",
+                (op_email,),
+            ).fetchone()
+            if existing_op is None:
                 conn.execute(
                     """INSERT INTO users (id, email, full_name, password_hash, role, phone, created_at)
                        VALUES (?, ?, ?, ?, 'operator', ?, ?)""",
                     (
                         "user-operator-demo",
-                        settings.demo_operator_email.lower(),
+                        op_email,
                         "Triage Control Operator",
-                        hash_password(settings.demo_operator_password),
+                        hash_password(op_password),
                         "+91-112",
                         now,
                     ),
+                )
+            elif (
+                existing_op["role"] != "operator"
+                or not verify_password(op_password, existing_op["password_hash"])
+            ):
+                conn.execute(
+                    """UPDATE users
+                       SET email = ?, role = 'operator', password_hash = ?
+                       WHERE id = ?""",
+                    (op_email, hash_password(op_password), existing_op["id"]),
                 )
 
             # 2. Seed emergency contacts if empty

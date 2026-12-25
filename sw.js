@@ -1,7 +1,7 @@
 // sw.js — Service Worker for SentinelHer installable PWA.
 // Caches the app shell so SentinelHer opens fast and continues working even with weak/no signal.
 
-const CACHE_NAME = "sentinelher-shell-v3";
+const CACHE_NAME = "sentinelher-shell-v4";
 const APP_SHELL = [
   "/",
   "/manifest.json",

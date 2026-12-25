@@ -231,7 +231,8 @@
         <h2>Triage queue</h2>
         <p class="muted">
           Alerts are sorted by priority (P1 first). Packets are encrypted with
-          <strong>AES-256-GCM + RSA-2048-OAEP-SHA256</strong> hybrid encryption. Sign in as an operator to decrypt packets with the server's RSA private key and view the audit trail.
+          <strong>AES-256-GCM + RSA-2048-OAEP-SHA256</strong> hybrid encryption.
+          Operator JWT sign-in is required to view, decrypt, update status, delete alerts, or read audit logs.
         </p>
 
         <div id="operator-auth-bar" class="auth-bar"></div>
@@ -353,16 +354,16 @@
         <h3>PPT requirements checklist</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>PPT requirement</th><th>This web version</th><th>Status</th></tr></thead>
+            <thead><tr><th>PPT requirement</th><th>This build</th><th>Status</th></tr></thead>
             <tbody>
-              <tr><td>Safest route using streetlights, crime data, user reports</td><td>Real road alternatives scored 45% streetlights / 35% crime / 20% reports; streetlight &amp; crime values simulated, reports real</td><td>Working, data simulated</td></tr>
-              <tr><td>Clean noisy voice note, transcribe, extract threat details</td><td>Browser speech recognition or typing; transparent rule-based extraction on-device</td><td>Working substitute</td></tr>
-              <tr><td>SOS with live location in under 1.5 s</td><td>Real measured processing time vs 1.5 s target; optional browser geolocation; no real responders contacted</td><td>Working, dispatch simulated</td></tr>
-              <tr><td>Works with weak signal / on-device</td><td>Extraction &amp; encryption on-device; persistent offline outbox auto-sends on reconnect</td><td>Working</td></tr>
-              <tr><td>Strong encryption of location &amp; voice</td><td>Real AES-256-GCM packet encryption via WebCrypto; demo key handling, see README</td><td>Working, demo keys</td></tr>
-              <tr><td>Android + Python + Whisper + LangGraph + PostGIS</td><td>Proposed production architecture, listed above</td><td>Proposed only</td></tr>
-              <tr><td>Prometheus / MLflow observability</td><td>System-status panel in the dashboard</td><td>Proposed only</td></tr>
-              <tr><td>Real crime/streetlight data, real responder dispatch</td><td>Needs official police/municipal access and responder integration</td><td>Simulated &amp; labelled</td></tr>
+              <tr><td>Safest route using streetlights, crime data, user reports</td><td>OSRM road routing + offline safety-aware A* fallback, scored 45% streetlights / 35% crime / 20% reports; streetlight &amp; crime values seeded/simulated, user reports live in DB</td><td>Working (streetlights/crime simulated)</td></tr>
+              <tr><td>Clean noisy voice note, transcribe, extract threat details</td><td>Real <code>numpy</code>/<code>scipy</code> STFT spectral subtraction + Butterworth bandpass at <code>/api/sos/audio/denoise</code>, acoustic fear cue proxy, rule-based NLP; optional <code>faster-whisper</code>/Gemini auto-activate when configured</td><td>Working (Whisper/emotion proxy)</td></tr>
+              <tr><td>SOS with live location in under 1.5 s</td><td>6-node LangGraph-compatible triage pipeline with measured SLA (&lt; 1500 ms target) and optional GPS; SMS/authority dispatch simulated</td><td>Working (dispatch simulated)</td></tr>
+              <tr><td>Works with weak signal / on-device</td><td>Installable PWA + Service Worker shell cache + persistent offline outbox syncing to <code>/api/sos/sync</code> &amp; <code>/api/reports/sync</code></td><td>Working</td></tr>
+              <tr><td>Strong encryption &amp; security</td><td>Real AES-256-GCM + RSA-2048-OAEP-SHA256 hybrid envelope encryption, HMAC-SHA256 tamper check, bcrypt + JWT operator RBAC, rate limiting, audit logs</td><td>Working</td></tr>
+              <tr><td>Android + PostGIS + LangGraph</td><td>Installable Android APK (via PWA/TWA); PostGIS schema &amp; auto-detect (SQLite geospatial fallback locally); LangGraph-compatible runner (real <code>langgraph</code> optional)</td><td>Working (PostGIS/LangGraph optional)</td></tr>
+              <tr><td>Prometheus / MLflow observability</td><td>Real Prometheus exposition endpoint at <code>/metrics</code> + local MLflow experiment tracking table &amp; UI tab; remote MLflow server auto-activates when <code>MLFLOW_TRACKING_URI</code> is set</td><td>Implemented (remote MLflow optional)</td></tr>
+              <tr><td>Real crime/streetlight data, real responder dispatch</td><td>Needs official police/municipal GIS feeds and emergency responder/SMS gateway integration</td><td>Simulated &amp; labelled</td></tr>
             </tbody>
           </table>
         </div>
@@ -370,11 +371,11 @@
         <h3>Real vs simulated</h3>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Real in this build</th><th>Simulated / proposed</th></tr></thead>
+            <thead><tr><th>Real &amp; implemented in this build</th><th>Simulated / optional</th></tr></thead>
             <tbody>
               <tr>
-                <td>Road-following routes &amp; directions (OSM/OSRM), place search, safety scoring, user reports, threat extraction, AES-GCM encryption, offline outbox, measured timing, triage queue</td>
-                <td>Streetlight coverage values, crime-risk values, responder dispatch, Whisper/LangGraph AI pipeline, Android/PostGIS production stack</td>
+                <td>FastAPI backend, OSRM + offline safety-aware A* routing, live user reports, STFT/Butterworth DSP audio denoising, 6-node SOS triage pipeline, AES-256-GCM + RSA-2048-OAEP encryption, JWT operator RBAC &amp; audit logs, rate limiting, offline outbox sync, WebSockets, Prometheus <code>/metrics</code>, local MLflow tracking, installable PWA/Android APK</td>
+                <td>Simulated: seeded streetlight &amp; crime coordinates, SMS/responder dispatch, acoustic fear proxy. Optional (auto-activate when configured): PostgreSQL/PostGIS, remote MLflow server, <code>faster-whisper</code>, real <code>langgraph</code>, Gemini API enrichment</td>
               </tr>
             </tbody>
           </table>

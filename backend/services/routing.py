@@ -199,20 +199,32 @@ def _build_dijkstra_route(
             }
 
         for v, dist_km, _road_name in _ADJ.get(u, []):
-            mid_lat = (_GRAPH_NODES[u][0] + _GRAPH_NODES[v][0]) / 2.0
-            mid_lng = (_GRAPH_NODES[u][1] + _GRAPH_NODES[v][1]) / 2.0
-            light, crime, rep_pen = _point_safety_factors(mid_lat, mid_lng, streetlights, crimes, reports)
-            seg_safety = (
-                settings.weight_streetlight * light
-                + settings.weight_crime * (100.0 - crime)
-                + settings.weight_reports * (100.0 - rep_pen)
-            )
+            # Sample 3 interior points along each edge so reports/risk zones anywhere on the edge count
+            a_lat, a_lng, _ = _GRAPH_NODES[u]
+            b_lat, b_lng, _ = _GRAPH_NODES[v]
+            seg_safety_sum = 0.0
+            for frac in (0.25, 0.5, 0.75):
+                s_lat = a_lat + (b_lat - a_lat) * frac
+                s_lng = a_lng + (b_lng - a_lng) * frac
+                light, crime, rep_pen = _point_safety_factors(s_lat, s_lng, streetlights, crimes, reports)
+                seg_safety_sum += (
+                    settings.weight_streetlight * light
+                    + settings.weight_crime * (100.0 - crime)
+                    + settings.weight_reports * (100.0 - rep_pen)
+                )
+            seg_safety = seg_safety_sum / 3.0
             danger = max(0.0, (100.0 - seg_safety) / 100.0)
-            edge_cost = dist_km * (1.0 + safety_alpha * danger * 3.0)
+            if safety_alpha <= 0.0:
+                edge_cost = dist_km
+                h_est = haversine_km(_GRAPH_NODES[v][0], _GRAPH_NODES[v][1], goal_lat, goal_lng)
+            else:
+                # Nonlinear risk multiplier ensures genuinely safer corridors beat risky shortcuts
+                risk_multiplier = 1.0 + safety_alpha * (danger * 2.5 + (danger ** 2) * 14.0)
+                edge_cost = dist_km * risk_multiplier
+                h_est = 0.0  # Exact Dijkstra when optimizing safety-weighted cost
             new_g = g_cost + edge_cost
             if new_g < best_cost.get(v, math.inf):
                 best_cost[v] = new_g
-                h_est = haversine_km(_GRAPH_NODES[v][0], _GRAPH_NODES[v][1], goal_lat, goal_lng)
                 heapq.heappush(pq, (new_g + h_est, new_g, v, path_nodes + [v], edge_meta + [(_road_name, dist_km)]))
     return None
 
@@ -400,6 +412,17 @@ async def plan_safe_route(from_query: str, to_query: str, prefer_offline_graph: 
         )
         if balanced is safest or balanced is shortest:
             balanced = None
+
+    # Assign accurate profile labels after final selection
+    is_graph = "astar" in routing_engine or all("astar" in r.get("engine", "") for r in scored)
+    shortest["profileLabel"] = "Shortest A*" if is_graph else "Shortest Route"
+    safest["profileLabel"] = (
+        ("Safest A*" if is_graph else "Safest Route")
+        if safest is not shortest
+        else ("Safest & Shortest A*" if is_graph else "Safest & Shortest Route")
+    )
+    if balanced is not None:
+        balanced["profileLabel"] = "Balanced A*" if is_graph else "Balanced Route"
 
     mlflow_tracker.log_run(
         run_name="safe-route-plan",

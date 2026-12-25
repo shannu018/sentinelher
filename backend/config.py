@@ -58,9 +58,9 @@ class Settings:
     weight_crime: float = 0.35
     weight_reports: float = 0.20
 
-    # Demo operator credentials seeded only if users table is empty (for viva/demo)
-    demo_operator_email: str = os.getenv("SENTINELHER_DEMO_OPERATOR_EMAIL", "operator@sentinelher.local")
-    demo_operator_password: str = os.getenv("SENTINELHER_DEMO_OPERATOR_PASSWORD", "Sentinel@2026")
+    # Demo operator credentials seeded idempotently on every startup
+    demo_operator_email: str = os.getenv("SENTINELHER_DEMO_OPERATOR_EMAIL", "operator@sentinelher.local").strip().lower()
+    demo_operator_password: str = os.getenv("SENTINELHER_DEMO_OPERATOR_PASSWORD", "Sentinel@2026").strip()
 
 
 settings = Settings()

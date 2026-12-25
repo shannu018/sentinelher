@@ -63,8 +63,10 @@ let dbReports = [];
 let dbAlerts = [];
 let dbContacts = [];
 let dbLayers = { streetlights: [], crimeZones: [], counts: { streetlights: 0, crimeZones: 0, userReports: 0 } };
+let obsSummary = null;
 let currentAudioBase64 = null;
 let triageSocket = null;
+const isOperatorSignedIn = () => Boolean(apiState.user && apiState.user.role === "operator" && apiState.token);
 
 // ---------------------------------------------------------------------------
 // Connectivity / weak-signal mode
@@ -178,18 +180,33 @@ window.addEventListener("offline", renderConnection);
 async function refreshFromBackend() {
   if (!apiState.available) return;
   try {
-    const [layers, reportsRes, alertsRes, contactsRes] = await Promise.all([
+    const tasks = [
       fetchLayersApi(),
       fetchReportsApi(),
-      fetchAlertsApi("all"),
       fetchContactsApi(),
-    ]);
+      fetchObservabilitySummaryApi().catch(() => null),
+    ];
+    const [layers, reportsRes, contactsRes, summary] = await Promise.all(tasks);
     dbLayers = layers;
     dbReports = reportsRes.reports || [];
-    dbAlerts = alertsRes.alerts || [];
     dbContacts = contactsRes.contacts || [];
+    if (summary) obsSummary = summary;
   } catch {
     // keep cached values
+  }
+
+  if (isOperatorSignedIn()) {
+    try {
+      const alertsRes = await fetchAlertsApi("all");
+      dbAlerts = alertsRes.alerts || [];
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) {
+        setAuth("", null);
+        dbAlerts = [];
+      }
+    }
+  } else {
+    dbAlerts = [];
   }
 }
 
@@ -239,17 +256,23 @@ function renderDashboard() {
   const reports = activeReports();
   const alerts = activeAlerts();
   const outbox = getOutbox();
-  const active = alerts.filter((a) => a.status !== "resolved").length;
-  const measured = alerts.filter((a) => typeof a.dispatchMs === "number");
-  const avgMs = measured.length
-    ? Math.round(measured.reduce((sum, a) => sum + a.dispatchMs, 0) / measured.length)
-    : null;
+  const m = apiState.available ? obsSummary?.metrics : null;
+  const activeCount = m ? m.active_alerts : alerts.filter((a) => a.status !== "resolved").length;
+  const totalSinceStart = m ? m.sos_dispatches_total : alerts.length;
+  const avgMs = m && m.sos_avg_latency_ms !== null
+    ? Math.round(m.sos_avg_latency_ms)
+    : (() => {
+        const measured = alerts.filter((a) => typeof a.dispatchMs === "number");
+        return measured.length
+          ? Math.round(measured.reduce((sum, a) => sum + a.dispatchMs, 0) / measured.length)
+          : null;
+      })();
 
   $("dashboard-stats").innerHTML = [
-    [reports.length, "Safety reports"],
-    [alerts.length, "SOS alerts triaged"],
-    [active, "Active alerts"],
-    [avgMs === null ? "—" : `${avgMs} ms`, "Avg. measured SOS latency (target < 1500 ms)"],
+    [reports.length, "Safety reports (stored)"],
+    [activeCount, "Active SOS alerts (currently active)"],
+    [totalSinceStart, apiState.available ? "SOS dispatches total (since server start)" : "SOS alerts (local)"],
+    [avgMs === null ? "—" : `${avgMs} ms`, "Avg. SOS latency (target < 1500 ms)"],
   ]
     .map(([value, label]) => `<div class="card stat"><div class="value">${value}</div><div class="label">${label}</div></div>`)
     .join("");
@@ -291,9 +314,27 @@ function renderDashboard() {
 let map = null;
 let mapLayers = { routes: null, streetlights: null, risk: null, reports: null };
 
+function fitMapToRoutes() {
+  if (!map || !currentPlan) return;
+  const allPts = [];
+  for (const r of [currentPlan.safest, currentPlan.shortest, currentPlan.balanced]) {
+    if (r?.path?.length) {
+      for (const p of r.path) allPts.push([p.lat, p.lng]);
+    }
+  }
+  if (currentPlan.from) allPts.push([currentPlan.from.lat, currentPlan.from.lng]);
+  if (currentPlan.to) allPts.push([currentPlan.to.lat, currentPlan.to.lng]);
+  if (allPts.length) {
+    map.fitBounds(L.latLngBounds(allPts), { padding: [44, 44], maxZoom: 15, animate: false });
+  }
+}
+
 function ensureMap() {
   if (map) {
-    setTimeout(() => map.invalidateSize(), 50);
+    setTimeout(() => {
+      map.invalidateSize();
+      fitMapToRoutes();
+    }, 80);
     return;
   }
   if (typeof L === "undefined") {
@@ -308,6 +349,10 @@ function ensureMap() {
   }).addTo(map);
   for (const key of Object.keys(mapLayers)) mapLayers[key] = L.layerGroup().addTo(map);
   drawReportMarkers();
+  setTimeout(() => {
+    map.invalidateSize();
+    fitMapToRoutes();
+  }, 80);
 }
 
 function drawReportMarkers() {
@@ -385,7 +430,7 @@ function drawRoutes() {
     }
   }
 
-  map.fitBounds(L.latLngBounds(toLatLngs(safest)), { padding: [30, 30] });
+  fitMapToRoutes();
   drawReportMarkers();
 }
 
@@ -632,11 +677,17 @@ async function processWavBlob(blob, label) {
   out.innerHTML = `<p class="muted">Running STFT noise reduction &amp; acoustic fear analysis…</p>`;
   try {
     currentAudioBase64 = await blobToBase64(blob);
-    if (!usingBackend()) {
-      out.innerHTML = `<p class="message">Audio captured (${label}) and attached locally. Start the backend server to run server-side STFT denoising.</p>`;
+    if (isOffline()) {
+      out.innerHTML = `<p class="message">Weak-signal / offline mode is ON — audio (${escapeHtml(label)}) is attached locally and will be processed when back online.</p>`;
       return;
     }
+    if (!apiState.available) {
+      await checkBackendHealth();
+      renderConnection();
+    }
     const res = await denoiseWavFileApi(blob, `${label}.wav`);
+    apiState.available = true;
+    renderConnection();
     const noisyUrl = URL.createObjectURL(blob);
     const cleanUrl = res.denoised_wav_base64
       ? `data:audio/wav;base64,${res.denoised_wav_base64}`
@@ -662,7 +713,8 @@ async function processWavBlob(blob, label) {
         <p class="muted" style="margin-bottom:0">Audio is attached — press <strong>SEND SOS</strong> to run the full 6-node triage pipeline with this voice sample.</p>
       </div>`;
   } catch (err) {
-    out.innerHTML = `<p class="message error">${escapeHtml(err.message)}</p>`;
+    const detail = err?.message || "Unexpected audio processing error.";
+    out.innerHTML = `<p class="message error">Audio denoise failed: ${escapeHtml(detail)}</p>`;
   }
 }
 
@@ -892,7 +944,8 @@ function renderOperatorAuthBar() {
       <button class="btn btn-ghost" id="operator-logout" type="button">Sign out</button>`;
     $("operator-logout").addEventListener("click", () => {
       setAuth("", null);
-      renderOperatorAuthBar();
+      dbAlerts = [];
+      renderAll();
       renderAuditLogs();
     });
     return;
@@ -901,16 +954,21 @@ function renderOperatorAuthBar() {
     <label>Operator email <input id="op-email" value="operator@sentinelher.local" /></label>
     <label>Password <input id="op-password" type="password" value="Sentinel@2026" /></label>
     <button class="btn btn-primary" id="op-login-btn" type="button">Sign in as Operator</button>
-    <span id="op-auth-msg" class="muted" style="width:100%;font-size:12.5px">Demo credentials pre-filled for viva (required for RSA-2048 decryption, status updates &amp; audit logs).</span>`;
+    <span id="op-auth-msg" class="muted" style="width:100%;font-size:12.5px">Operator sign-in is required to view the triage queue, decrypt SOS packets, update alert status, delete alerts, and inspect audit logs.</span>`;
   $("op-login-btn").addEventListener("click", async () => {
+    const btn = $("op-login-btn");
+    btn.disabled = true;
     try {
       const res = await loginOperator($("op-email").value.trim(), $("op-password").value);
       setAuth(res.access_token, res.user);
-      renderOperatorAuthBar();
+      await refreshFromBackend();
+      renderAll();
       renderAuditLogs();
     } catch (err) {
       $("op-auth-msg").textContent = err.message;
       $("op-auth-msg").className = "message error";
+    } finally {
+      btn.disabled = false;
     }
   });
 }
@@ -951,6 +1009,20 @@ document.querySelectorAll("[data-filter]").forEach((b) =>
 );
 
 function renderTriage() {
+  if (apiState.available && !isOperatorSignedIn()) {
+    const activeBadge = obsSummary?.metrics?.active_alerts || 0;
+    $("triage-count").textContent = activeBadge || "";
+    $("triage-list").innerHTML = `
+      <div class="result-box" style="text-align:center;padding:24px">
+        <h3 style="margin-top:0">Operator sign-in required</h3>
+        <p class="muted" style="margin-bottom:0">
+          For victim privacy, viewing, decrypting, updating, and deleting SOS alerts requires operator authentication.
+          ${activeBadge ? `There are currently <strong>${activeBadge}</strong> active alert(s) waiting in the queue.` : "Sign in above to view the triage queue."}
+        </p>
+      </div>`;
+    return;
+  }
+
   const alerts = sortAlertsForTriage(activeAlerts());
   const visible = alerts.filter((a) => triageFilter === "all" || a.status === triageFilter);
   $("triage-count").textContent = alerts.filter((a) => a.status !== "resolved").length || "";
@@ -1070,14 +1142,15 @@ async function renderObservability() {
     const summary = await fetchObservabilitySummaryApi();
     const m = summary.metrics;
     $("obs-stats").innerHTML = [
-      [m.http_requests_total, "HTTP requests"],
-      [m.sos_dispatches_total, "SOS dispatches"],
-      [m.sos_avg_latency_ms === null ? "—" : `${m.sos_avg_latency_ms} ms`, "Avg SOS latency"],
-      [`${m.sos_sla_pass_rate_pct}%`, `SLA < ${m.sos_sla_target_ms} ms pass rate`],
-      [m.route_requests_total, "Safe-route plans"],
-      [m.audio_denoise_runs_total, "Audio DSP runs"],
-      [m.decrypt_operations_total, "Operator decrypts"],
-      [m.rate_limit_blocks_total, "Rate-limit blocks"],
+      [m.http_requests_total, "HTTP requests total (since server start)"],
+      [m.sos_dispatches_total, "SOS dispatches total (since server start)"],
+      [m.active_alerts, "Active SOS alerts (currently active)"],
+      [m.sos_avg_latency_ms === null ? "—" : `${m.sos_avg_latency_ms} ms`, "Avg SOS latency (since server start)"],
+      [`${m.sos_sla_pass_rate_pct}%`, `SLA < ${m.sos_sla_target_ms} ms pass rate (since start)`],
+      [m.route_requests_total, "Safe-route plans total (since server start)"],
+      [m.audio_denoise_runs_total, "Audio DSP runs total (since server start)"],
+      [m.decrypt_operations_total, "Operator decrypts total (since server start)"],
+      [m.rate_limit_blocks_total, "Rate-limit blocks total (since server start)"],
     ]
       .map(([v, l]) => `<div class="card stat"><div class="value">${v}</div><div class="label">${l}</div></div>`)
       .join("");

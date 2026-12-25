@@ -77,7 +77,10 @@ def test_safe_routing_and_layers() -> None:
     )
     assert plan.status_code == 200
     pdata = plan.json()
-    assert pdata["safest"]["safety"] >= pdata["shortest"]["safety"]
+    assert pdata["safest"]["safety"] > pdata["shortest"]["safety"]
+    assert pdata["safest"]["distanceKm"] != pdata["shortest"]["distanceKm"]
+    assert pdata["safest"]["profileLabel"] == "Safest A*"
+    assert pdata["shortest"]["profileLabel"] == "Shortest A*"
     assert len(pdata["safest"]["path"]) >= 5
     assert len(pdata["safest"]["steps"]) >= 2
 
@@ -172,11 +175,15 @@ def test_sos_full_pipeline_encryption_auth_and_audit() -> None:
     assert d["alert"]["encrypted"]["scheme"] == "AES-256-GCM+RSA-2048-OAEP-SHA256"
     assert d["alert"]["audioMetrics"]["snr_after_db"] >= d["alert"]["audioMetrics"]["snr_before_db"]
 
-    # Unauthorized decrypt must be rejected (401)
+    # Unauthorized list, get, decrypt, and delete must be rejected (401)
+    assert client.get("/api/sos/alerts").status_code == 401
+    assert client.get(f"/api/sos/alerts/{alert_id}").status_code == 401
+    assert client.delete(f"/api/sos/alerts/{alert_id}").status_code == 401
+    assert client.get("/api/sos/audit").status_code == 401
     unauth = client.post(f"/api/sos/alerts/{alert_id}/decrypt")
     assert unauth.status_code == 401
 
-    # Citizen role cannot decrypt (403)
+    # Citizen role cannot list/decrypt/delete alerts (403)
     cit_reg = client.post(
         "/api/auth/register",
         json={
@@ -187,9 +194,11 @@ def test_sos_full_pipeline_encryption_auth_and_audit() -> None:
     )
     assert cit_reg.status_code == 201
     cit_headers = {"Authorization": f"Bearer {cit_reg.json()['access_token']}"}
+    assert client.get("/api/sos/alerts", headers=cit_headers).status_code == 403
+    assert client.delete(f"/api/sos/alerts/{alert_id}", headers=cit_headers).status_code == 403
     assert client.post(f"/api/sos/alerts/{alert_id}/decrypt", headers=cit_headers).status_code == 403
 
-    # Operator login succeeds & decrypts with integrity verification
+    # Operator login succeeds & /api/auth/me works
     op_login = client.post(
         "/api/auth/login",
         json={
@@ -199,6 +208,13 @@ def test_sos_full_pipeline_encryption_auth_and_audit() -> None:
     )
     assert op_login.status_code == 200
     op_headers = {"Authorization": f"Bearer {op_login.json()['access_token']}"}
+    me = client.get("/api/auth/me", headers=op_headers)
+    assert me.status_code == 200
+    assert me.json()["role"] == "operator"
+    # Operator CAN list alerts
+    listed = client.get("/api/sos/alerts", headers=op_headers)
+    assert listed.status_code == 200
+    assert any(a["id"] == alert_id for a in listed.json()["alerts"])
 
     dec = client.post(f"/api/sos/alerts/{alert_id}/decrypt", headers=op_headers)
     assert dec.status_code == 200
@@ -255,9 +271,18 @@ def test_offline_sos_sync_and_observability() -> None:
     )
     assert sync.status_code == 200
     assert sync.json()["synced"] == 1
-    fetched = client.get("/api/sos/alerts/offline-sos-001")
+    # Unauthenticated GET must return 401; operator GET succeeds
+    assert client.get("/api/sos/alerts/offline-sos-001").status_code == 401
+    op_login = client.post(
+        "/api/auth/login",
+        json={"email": settings.demo_operator_email, "password": settings.demo_operator_password},
+    )
+    op_headers = {"Authorization": f"Bearer {op_login.json()['access_token']}"}
+    fetched = client.get("/api/sos/alerts/offline-sos-001", headers=op_headers)
     assert fetched.status_code == 200
     assert fetched.json()["wasQueuedOffline"] is True
+    # Operator delete succeeds
+    assert client.delete("/api/sos/alerts/offline-sos-001", headers=op_headers).status_code == 200
 
     # Prometheus metrics format check
     prom = client.get("/metrics")
@@ -276,6 +301,35 @@ def test_offline_sos_sync_and_observability() -> None:
     summary = client.get("/api/observability/summary")
     assert summary.status_code == 200
     assert summary.json()["metrics"]["sos_dispatches_total"] >= 2
+
+
+def test_operator_seeding_idempotent() -> None:
+    """Regression test: if operator password hash drifts or role degrades, seed_defaults restores it."""
+    from backend.db import db
+    from backend.security import hash_password
+
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ?, role = 'citizen' WHERE LOWER(email) = ?",
+            (hash_password("WrongOldPassword!"), settings.demo_operator_email.lower()),
+        )
+    # Must fail login before re-seed
+    bad = client.post(
+        "/api/auth/login",
+        json={"email": settings.demo_operator_email, "password": settings.demo_operator_password},
+    )
+    assert bad.status_code == 401
+
+    # Re-running idempotent seed restores operator role & configured password
+    db.seed_defaults()
+    good = client.post(
+        "/api/auth/login",
+        json={"email": settings.demo_operator_email, "password": settings.demo_operator_password},
+    )
+    assert good.status_code == 200
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {good.json()['access_token']}"})
+    assert me.status_code == 200
+    assert me.json()["role"] == "operator"
 
 
 def test_operator_public_key_and_websocket() -> None:
@@ -334,6 +388,7 @@ if __name__ == "__main__":
         test_audio_dsp_noise_reduction,
         test_sos_full_pipeline_encryption_auth_and_audit,
         test_offline_sos_sync_and_observability,
+        test_operator_seeding_idempotent,
         test_operator_public_key_and_websocket,
     ]
     for t in tests:

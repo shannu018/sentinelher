@@ -81,13 +81,19 @@ async def sync_offline_sos(body: SosSyncRequest) -> dict[str, Any]:
 
 
 @router.get("/alerts")
-def list_alerts(status: Optional[str] = Query(default=None)) -> dict[str, Any]:
+def list_alerts(
+    status: Optional[str] = Query(default=None),
+    operator: dict[str, Any] = Depends(require_operator),
+) -> dict[str, Any]:
     alerts = db.get_all_alerts(status_filter=status)
     return {"count": len(alerts), "alerts": alerts}
 
 
 @router.get("/alerts/{alert_id}")
-def get_alert(alert_id: str) -> dict[str, Any]:
+def get_alert(
+    alert_id: str,
+    operator: dict[str, Any] = Depends(require_operator),
+) -> dict[str, Any]:
     alert = db.get_alert_by_id(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found.")
@@ -153,12 +159,21 @@ async def update_alert_status(
 
 
 @router.delete("/alerts/{alert_id}")
-async def delete_alert(alert_id: str) -> dict[str, Any]:
+async def delete_alert(
+    alert_id: str,
+    operator: dict[str, Any] = Depends(require_operator),
+) -> dict[str, Any]:
     with db.connect() as conn:
         cur = conn.execute("DELETE FROM sos_alerts WHERE id = ?", (alert_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Alert not found.")
-    db.log_audit("SOS_DELETED", "sos_alert", alert_id)
+    db.log_audit(
+        "SOS_DELETED",
+        "sos_alert",
+        alert_id,
+        actor_id=operator["id"],
+        actor_email=operator["email"],
+    )
     await ws_hub.broadcast("sos.deleted", {"id": alert_id})
     return {"deleted": True, "id": alert_id}
 
