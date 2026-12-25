@@ -1,0 +1,18 @@
+# SentinelHer is a zero-build static site — nothing to compile.
+# Ignore OS/editor noise and local scratch files only.
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+node_modules/
+__pycache__/
+*.pyc
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+.venv/

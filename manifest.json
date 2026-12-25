@@ -1,0 +1,66 @@
+{
+  "id": "/?source=pwa",
+  "name": "SentinelHer — Smart Safe Routing & SOS Triage",
+  "short_name": "SentinelHer",
+  "description": "Smart safe walking routes using streetlights, crime risk and live reports, plus encrypted voice SOS triage in under 1.5 seconds.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "theme_color": "#0f1b2d",
+  "background_color": "#0f1b2d",
+  "prefer_related_applications": false,
+  "categories": ["safety", "navigation", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Trigger SOS",
+      "short_name": "SOS",
+      "description": "Open emergency voice SOS triage immediately",
+      "url": "/?tab=sos",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Safe Routes",
+      "short_name": "Routes",
+      "description": "Find the safest walking route",
+      "url": "/?tab=routes",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Triage Queue",
+      "short_name": "Triage",
+      "description": "Open operator triage dashboard",
+      "url": "/?tab=triage",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

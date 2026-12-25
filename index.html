@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelHer — Smart Safe Routing and SOS Triage</title>
+  <meta name="description" content="SentinelHer (Batch B17): safest walking routes and voice SOS triage. Installable web app." />
+  <meta name="theme-color" content="#0f1b2d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SentinelHer" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <!-- Leaflet (map library) via CDN. If the CDN is blocked the app still
+       works: routing, scoring, SOS and triage continue, and the map area
+       shows a fallback message instead of tiles. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">🛡️</div>
+      <div>
+        <h1>SentinelHer</h1>
+        <p>Smart Safe Routing and SOS Triage · Batch B17</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="install-app-btn" class="btn btn-install" type="button" hidden>
+        Install App
+      </button>
+      <span id="backend-badge" class="badge badge-backend-off">Checking API…</span>
+      <span id="connection-badge" class="badge badge-online">Online</span>
+      <button id="weak-signal-toggle" class="btn btn-ghost" type="button" aria-pressed="false">
+        Weak-signal mode: off
+      </button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="SentinelHer sections">
+    <button class="tab is-active" data-view="dashboard" type="button">Dashboard</button>
+    <button class="tab" data-view="routes" type="button">Safe Routes</button>
+    <button class="tab" data-view="sos" type="button">SOS</button>
+    <button class="tab" data-view="triage" type="button">Triage Queue <span id="triage-count" class="pill"></span></button>
+    <button class="tab" data-view="observability" type="button">Observability</button>
+    <button class="tab" data-view="project" type="button">Project</button>
+  </nav>
+
+  <main>
+    <!-- ============================ DASHBOARD ============================ -->
+    <section id="view-dashboard" class="view is-active">
+      <div class="hero card">
+        <h2>Walk the safest route, not just the shortest.</h2>
+        <p>
+          SentinelHer scores walking routes using streetlight coverage, crime
+          risk and live user reports, and turns an emergency voice note into
+          an encrypted SOS alert with triage priority.
+        </p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" data-goto="routes" type="button">Plan a safe route</button>
+          <button class="btn btn-danger" data-goto="sos" type="button">Open SOS</button>
+        </div>
+        <p class="disclaimer">
+          College project demo: this app does <strong>not</strong> contact real
+          emergency services. In a real emergency call <a href="tel:112">112</a>.
+        </p>
+      </div>
+
+      <div class="grid grid-4" id="dashboard-stats"></div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>System status</h3>
+          <ul class="status-list" id="system-status"></ul>
+        </div>
+        <div class="card">
+          <h3>Recent activity</h3>
+          <div id="recent-activity" class="activity-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= ROUTES ============================== -->
+    <section id="view-routes" class="view">
+      <div class="card">
+        <h2>Smart safe routing</h2>
+        <p class="muted">
+          Search any start and destination. Routes follow real roads
+          (OpenStreetMap / OSRM walking directions). Streetlight and crime
+          values are <strong>simulated demo data</strong>; user reports are real
+          and change the scores.
+        </p>
+        <form id="route-form" class="route-form">
+          <label>
+            From
+            <input id="route-from" list="preset-places" value="Tarnaka, Hyderabad" required />
+          </label>
+          <label>
+            To
+            <input id="route-to" list="preset-places" value="Uppal, Hyderabad" required />
+          </label>
+          <datalist id="preset-places"></datalist>
+          <button class="btn btn-primary" type="submit" id="route-submit">Find safest route</button>
+          <button class="btn btn-ghost" type="button" id="route-swap">Swap</button>
+        </form>
+        <p id="route-message" class="message" role="status"></p>
+
+        <fieldset class="layer-toggles">
+          <legend>Map layers</legend>
+          <label><input type="checkbox" id="layer-streetlights" checked /> Streetlights (simulated)</label>
+          <label><input type="checkbox" id="layer-risk" checked /> Risk zones (simulated)</label>
+          <label><input type="checkbox" id="layer-reports" checked /> User reports</label>
+          <label><input type="checkbox" id="layer-shortest" checked /> Shortest route</label>
+        </fieldset>
+
+        <div id="map" aria-label="Route map"></div>
+        <div id="map-fallback" class="map-fallback" hidden>
+          The map library (Leaflet CDN) could not load — check your internet
+          connection. Route scores and directions below still work.
+        </div>
+
+        <div id="route-results"></div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>Add a safety report</h3>
+          <p class="muted">Reports are stored on this device and immediately lower the safety score of nearby road segments. Offline reports queue in the outbox.</p>
+          <form id="report-form">
+            <label>Place
+              <input id="report-place" list="preset-places" placeholder="e.g. Habsiguda, Hyderabad" required />
+            </label>
+            <label>Type
+              <select id="report-type"></select>
+            </label>
+            <label>Severity (1 = mild, 5 = serious)
+              <input id="report-severity" type="range" min="1" max="5" value="3" />
+              <span id="report-severity-value">3</span>
+            </label>
+            <label>Description
+              <textarea id="report-description" rows="2" placeholder="What did you notice?"></textarea>
+            </label>
+            <button class="btn btn-primary" type="submit">Submit report</button>
+            <p id="report-message" class="message" role="status"></p>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Safety reports on this device</h3>
+          <div id="report-list" class="activity-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =============================== SOS =============================== -->
+    <section id="view-sos" class="view">
+      <div class="card sos-card">
+        <h2>Emergency SOS triage</h2>
+        <p class="disclaimer">
+          Demo only — no real emergency service is contacted. In a real
+          emergency call <a href="tel:112">112</a> first.
+        </p>
+        <p class="muted">
+          Type or dictate what is happening. SentinelHer extracts the threat
+          details on this device, encrypts the alert packet with AES-GCM,
+          measures the dispatch time against the 1.5-second target, and adds
+          it to the triage queue. Offline alerts wait safely in the outbox.
+        </p>
+
+        <div class="demo-scripts" id="demo-scripts"></div>
+
+        <!-- Real DSP Audio Noise Reduction & Acoustic Distress Analysis -->
+        <div class="dsp-box">
+          <strong>Voice Noise Reduction &amp; Acoustic Fear Analysis (Backend DSP)</strong>
+          <p class="muted" style="margin:4px 0 6px">
+            Uploads PCM WAV audio to <code>/api/sos/audio/denoise</code> for 4th-order Butterworth bandpass + STFT spectral subtraction, SNR gain measurement, wake-word detection (<em>“Activate Shield” / “Stop”</em>), and acoustic fear cue scoring.
+          </p>
+          <div class="dsp-actions">
+            <button class="btn btn-ghost" id="audio-record-wav" type="button">Record 3s WAV</button>
+            <button class="btn btn-ghost" id="audio-sample-noisy" type="button">Generate Noisy SOS Sample</button>
+            <label class="btn btn-ghost" style="margin:0;cursor:pointer">
+              Upload WAV
+              <input type="file" id="audio-file-input" accept=".wav,audio/wav" hidden />
+            </label>
+          </div>
+          <div id="dsp-result"></div>
+        </div>
+
+        <label class="sos-label" for="sos-text">Emergency message</label>
+        <textarea id="sos-text" rows="4" placeholder="e.g. Two men are following me near Habsiguda metro station, please help"></textarea>
+
+        <div class="sos-options">
+          <label><input type="checkbox" id="sos-use-location" checked /> Attach my live location (browser permission)</label>
+          <label>Trusted contact number (for SMS link)
+            <input id="trusted-contact" inputmode="tel" placeholder="+91…" />
+          </label>
+        </div>
+
+        <div class="sos-actions">
+          <button class="btn btn-ghost" id="sos-dictate" type="button">🎙️ Dictate</button>
+          <button class="btn btn-danger btn-sos" id="sos-send" type="button">SEND SOS</button>
+          <a class="btn btn-ghost" href="tel:112">Call 112</a>
+          <a class="btn btn-ghost" id="sos-sms" href="#" hidden>SMS trusted contact</a>
+        </div>
+        <p id="sos-message" class="message" role="status"></p>
+        <div id="sos-result"></div>
+      </div>
+
+      <div class="card">
+        <h3>Emergency trusted contacts (backend DB)</h3>
+        <p class="muted">Contacts listed here automatically receive simulated SOS dispatch alerts when an SOS triggers.</p>
+        <form id="contact-form" class="inline-form">
+          <label>Name <input id="contact-name" placeholder="e.g. Ananya (Sister)" required /></label>
+          <label>Phone <input id="contact-phone" inputmode="tel" placeholder="+919876543210" required /></label>
+          <label>Relationship <input id="contact-rel" value="Family" required /></label>
+          <button class="btn btn-primary" type="submit">Add contact</button>
+        </form>
+        <div id="contact-list" class="activity-list" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- ============================= TRIAGE ============================== -->
+    <section id="view-triage" class="view">
+      <div class="card">
+        <h2>Triage queue</h2>
+        <p class="muted">
+          Alerts are sorted by priority (P1 first). Packets are encrypted with
+          <strong>AES-256-GCM + RSA-2048-OAEP-SHA256</strong> hybrid encryption. Sign in as an operator to decrypt packets with the server's RSA private key and view the audit trail.
+        </p>
+
+        <div id="operator-auth-bar" class="auth-bar"></div>
+
+        <div class="filter-row" role="group" aria-label="Filter alerts by status">
+          <button class="chip is-active" data-filter="all" type="button">All</button>
+          <button class="chip" data-filter="dispatched" type="button">Dispatched</button>
+          <button class="chip" data-filter="acknowledged" type="button">Acknowledged</button>
+          <button class="chip" data-filter="resolved" type="button">Resolved</button>
+        </div>
+        <div id="triage-list"></div>
+      </div>
+
+      <div class="card" id="audit-card" hidden>
+        <h3>Operator security audit log</h3>
+        <div id="audit-log-list" class="activity-list"></div>
+      </div>
+    </section>
+
+    <!-- ========================= OBSERVABILITY =========================== -->
+    <section id="view-observability" class="view">
+      <div class="card">
+        <h2>System observability (Prometheus &amp; MLflow)</h2>
+        <p class="muted">
+          Live metrics exported by the FastAPI backend. Direct links:
+          <a href="/docs" target="_blank" rel="noopener">Swagger API Docs (/docs)</a> ·
+          <a href="/metrics" target="_blank" rel="noopener">Prometheus Metrics (/metrics)</a> ·
+          <a href="/api/health" target="_blank" rel="noopener">Health JSON (/api/health)</a>
+        </p>
+        <button class="btn btn-ghost" id="obs-refresh" type="button">Refresh metrics</button>
+        <div class="grid grid-4" id="obs-stats" style="margin-top:14px"></div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>Active backend stack</h3>
+          <ul class="status-list" id="obs-stack"></ul>
+        </div>
+        <div class="card">
+          <h3>Geospatial database layers</h3>
+          <ul class="status-list" id="obs-layers"></ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>MLflow experiment runs (SOS triage &amp; routing)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Run name</th><th>Workflow</th><th>Key metrics</th><th>Parameters</th><th>Timestamp</th></tr>
+            </thead>
+            <tbody id="mlflow-runs-body">
+              <tr><td colspan="5" class="muted">Connect to backend to view MLflow tracking runs.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= PROJECT ============================= -->
+    <section id="view-project" class="view">
+      <div class="card">
+        <h2>SentinelHer: Smart Safe Routing and SOS Triage</h2>
+        <p><strong>Batch B17</strong> · Department of Computer Science &amp; Engineering</p>
+        <ul>
+          <li>K. Shanmukha Sai — 237Z1A0585</li>
+          <li>K. Gopi Charan — 237Z1A0583</li>
+          <li>M. Aravind — 237Z1A0598</li>
+          <li>Guide: Mr. D. Hari Lal, Assistant Professor</li>
+        </ul>
+
+        <h3>Abstract</h3>
+        <p>
+          SentinelHer picks the safest walking route using streetlights, crime
+          data and user reports — not just the shortest path. It cleans up
+          noisy emergency voice notes, turns them into text, extracts threat
+          details and sends an SOS with live location, targeting under
+          1.5 seconds. Smart features run on the phone so the system keeps
+          working with weak signal, and location/voice data are protected with
+          strong encryption.
+        </p>
+
+        <h3>Problem statement</h3>
+        <ul>
+          <li>Typing is hard during panic or with poor internet, and most apps lack voice features that work offline or in weak-signal areas.</li>
+          <li>Many safety apps fail to protect private data, leaving voice clips and live location vulnerable.</li>
+          <li>Current tools can slow down or crash, causing dangerous delays in emergency alerts.</li>
+        </ul>
+
+        <h3>Proposed system</h3>
+        <ul>
+          <li><strong>Smart map for safe paths:</strong> safer walking routes from streetlights, past crime data and live user reports.</li>
+          <li><strong>Smart voice helper:</strong> listens for emergency voice calls, cleans background noise, transcribes on-device and online.</li>
+          <li><strong>Fast threat extraction:</strong> AI reads the emergency message, pulls out key danger details and formats a quick alert.</li>
+          <li><strong>Security &amp; privacy:</strong> strict security checks and encryption for personal data.</li>
+        </ul>
+
+        <h3>Advantages</h3>
+        <ul>
+          <li>Guides you away from poorly lit / high-risk areas instead of only optimising distance.</li>
+          <li>Encrypted SOS with live location, designed for under 1.5 seconds.</li>
+          <li>Works with poor internet by processing voice on the phone.</li>
+          <li>Protects personal data with strong encryption.</li>
+        </ul>
+
+        <h3>Proposed production architecture (from the PPT)</h3>
+        <p class="muted">This is the deployment design in the PPT. The web version you are using demonstrates the same modules in the browser; it is not built with this stack.</p>
+        <ul>
+          <li>Operating system: Android</li>
+          <li>Language: Python 3.10+</li>
+          <li>Libraries/frameworks: Whisper, LangGraph</li>
+          <li>Database: PostgreSQL with PostGIS extension</li>
+          <li>Security &amp; observability: cryptography libraries, Prometheus, MLflow</li>
+          <li>IDE: VS Code · Hardware: Intel Core i5, 16 GB DDR4, 512 GB SSD</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>PPT requirements checklist</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>PPT requirement</th><th>This web version</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td>Safest route using streetlights, crime data, user reports</td><td>Real road alternatives scored 45% streetlights / 35% crime / 20% reports; streetlight &amp; crime values simulated, reports real</td><td>Working, data simulated</td></tr>
+              <tr><td>Clean noisy voice note, transcribe, extract threat details</td><td>Browser speech recognition or typing; transparent rule-based extraction on-device</td><td>Working substitute</td></tr>
+              <tr><td>SOS with live location in under 1.5 s</td><td>Real measured processing time vs 1.5 s target; optional browser geolocation; no real responders contacted</td><td>Working, dispatch simulated</td></tr>
+              <tr><td>Works with weak signal / on-device</td><td>Extraction &amp; encryption on-device; persistent offline outbox auto-sends on reconnect</td><td>Working</td></tr>
+              <tr><td>Strong encryption of location &amp; voice</td><td>Real AES-256-GCM packet encryption via WebCrypto; demo key handling, see README</td><td>Working, demo keys</td></tr>
+              <tr><td>Android + Python + Whisper + LangGraph + PostGIS</td><td>Proposed production architecture, listed above</td><td>Proposed only</td></tr>
+              <tr><td>Prometheus / MLflow observability</td><td>System-status panel in the dashboard</td><td>Proposed only</td></tr>
+              <tr><td>Real crime/streetlight data, real responder dispatch</td><td>Needs official police/municipal access and responder integration</td><td>Simulated &amp; labelled</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Real vs simulated</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Real in this build</th><th>Simulated / proposed</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>Road-following routes &amp; directions (OSM/OSRM), place search, safety scoring, user reports, threat extraction, AES-GCM encryption, offline outbox, measured timing, triage queue</td>
+                <td>Streetlight coverage values, crime-risk values, responder dispatch, Whisper/LangGraph AI pipeline, Android/PostGIS production stack</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    SentinelHer · Batch B17 · Demo build — does not contact real emergency services. Call 112 in a real emergency.
+  </footer>
+</body>
+</html>

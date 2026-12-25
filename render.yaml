@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: sentinelher
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: SENTINELHER_ENV
+        value: production
+      - key: SENTINELHER_SECRET_KEY
+        generateValue: true
+      - key: SENTINELHER_SOS_SLA_MS
+        value: "1500"
+      - key: SENTINELHER_EXTERNAL_ROUTING
+        value: "true"
+      - key: SENTINELHER_DEMO_OPERATOR_EMAIL
+        value: operator@sentinelher.local
+      - key: SENTINELHER_DEMO_OPERATOR_PASSWORD
+        sync: false
