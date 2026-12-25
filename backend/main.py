@@ -131,6 +131,14 @@ def pwa_service_worker() -> FileResponse:
     )
 
 
+@app.get("/.well-known/assetlinks.json", include_in_schema=False)
+def android_asset_links() -> FileResponse:
+    return FileResponse(
+        str(BASE_DIR / ".well-known" / "assetlinks.json"),
+        media_type="application/json",
+    )
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon() -> FileResponse:
     return FileResponse(str(ICONS_DIR / "favicon-64.png"), media_type="image/png")

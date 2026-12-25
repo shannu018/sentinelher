@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sentinelher.app",
+      "sha256_cert_fingerprints": [
+        "7C:EB:6A:23:48:FB:32:A6:13:1D:40:8D:8C:F6:63:10:78:A8:E6:AA:A4:A7:62:86:5A:BF:50:6E:7F:D1:08:29"
+      ]
+    }
+  }
+]

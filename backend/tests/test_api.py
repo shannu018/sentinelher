@@ -318,6 +318,11 @@ def test_pwa_assets() -> None:
     fav = client.get("/favicon.ico")
     assert fav.status_code == 200
 
+    al = client.get("/.well-known/assetlinks.json")
+    assert al.status_code == 200
+    assert "application/json" in al.headers.get("content-type", "")
+    assert al.json()[0]["target"]["package_name"] == "com.sentinelher.app"
+
 
 if __name__ == "__main__":
     tests = [
