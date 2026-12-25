@@ -133,7 +133,7 @@ def pwa_service_worker() -> FileResponse:
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon() -> FileResponse:
-    return FileResponse(str(ICONS_DIR / "icon.svg"), media_type="image/svg+xml")
+    return FileResponse(str(ICONS_DIR / "favicon-64.png"), media_type="image/png")
 
 
 @app.get("/", include_in_schema=False)

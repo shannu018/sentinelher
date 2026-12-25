@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait-primary",
-  "theme_color": "#0f1b2d",
-  "background_color": "#0f1b2d",
+  "theme_color": "#00000f",
+  "background_color": "#00000f",
   "prefer_related_applications": false,
   "categories": ["safety", "navigation", "utilities"],
   "icons": [
@@ -32,12 +32,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "/icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ],
   "shortcuts": [
